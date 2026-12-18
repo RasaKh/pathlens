@@ -41,8 +41,8 @@ def test_initialisation():
     expected_std = (2 / (16 * 9)) ** 0.5                                  # Kaiming normal, fan_out = cout * 9
     assert abs(float(m.stem[0].weight.detach().std()) - expected_std) < 0.2 * expected_std
     bound = 1 / 128 ** 0.5
-    assert float(m.fc.weight.abs().max()) <= bound + 1e-6                 # PyTorch default linear init
-    assert float(m.fc.weight.abs().max()) > 0.3 * bound                   # i.e. NOT near-zero init
+    assert float(m.fc.weight.detach().abs().max()) <= bound + 1e-6        # PyTorch default linear init
+    assert float(m.fc.weight.detach().abs().max()) > 0.3 * bound          # i.e. NOT near-zero init
 
 
 def test_projection_shortcuts_only_where_shape_changes():

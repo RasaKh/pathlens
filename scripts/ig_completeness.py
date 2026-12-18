@@ -60,6 +60,7 @@ def main() -> None:
         print(variant, {s: round(out["steps"][variant][str(s)]["median"], 4) for s in args.steps})
     out["generated_at"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     dest = args.artifacts / "results" / "ig_completeness.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(out, indent=2))
     print("wrote", dest)
 

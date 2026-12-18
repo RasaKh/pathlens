@@ -25,6 +25,7 @@ class CamResult:
     probs: Tensor          # [B,K]
     target: Tensor         # int64 [B]
     degenerate: Tensor     # bool [B]
+    pooled: Tensor         # float32 [B,C]
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,8 @@ def grad_cam(model: PatchNet, x: Tensor, target: int | None = None) -> CamResult
         cam = torch.where(degenerate[:, None, None], torch.zeros_like(cam),
                           cam / mx.clamp_min(torch.finfo(cam.dtype).tiny)[:, None, None])
         lg = logits.detach()
-        return CamResult(cam=cam, logits=lg, probs=lg.softmax(1), target=tgt, degenerate=degenerate)
+        return CamResult(cam=cam, logits=lg, probs=lg.softmax(1), target=tgt, degenerate=degenerate,
+                         pooled=pooled.detach())
 
 
 def _display_map(attr: Tensor) -> Tensor:

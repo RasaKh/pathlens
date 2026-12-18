@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from pathlens.embed import map_columns, umap_coordinates, write_index, write_map_json, write_thumbs
-from pathlens.paths import artifacts_dir, data_dir, home
+from pathlens.paths import artifacts_dir, data_dir, home, runs_dir
 from pathlens.probes import colour_histogram, run_probe
 from pathlens.result_schemas import validate_p2_map, validate_p2_probes
 from pathlens.subset import Subset
@@ -47,7 +47,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--p2-dir", type=Path, default=None)
     ap.add_argument("--analysis-dir", type=Path, default=None)
-    ap.add_argument("--runs-dir", type=Path, default=home() / "backup_phase2" / "runs")
+    ap.add_argument("--runs-dir", type=Path, default=runs_dir())
     ap.add_argument("--out", type=Path, default=artifacts_dir())
     ap.add_argument("--skip-thumbs", action="store_true")
     args = ap.parse_args()

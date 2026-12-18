@@ -271,20 +271,21 @@ def run_session(config_path: Path, *, dry_run: bool = False, probe_only: bool = 
 
     placement = "host" if cfg.images_on == "host" else "device"
     while True:
-        t0 = time.perf_counter()
-        data = load_phase2(p2_dir, dev, placement)
-        s.log(f"images on {data.images.device} ({placement}): {tuple(data.images.shape)} in {time.perf_counter() - t0:.0f} s")
-        first = runs[0]
-        tr0, _ = split_rows(first, data, dry_run)
-        warm, steps = (2, 3) if dry_run else (20, cfg.probe_steps)
+        data = None
         try:
+            t0 = time.perf_counter()
+            data = load_phase2(p2_dir, dev, placement)
+            s.log(f"images on {data.images.device} ({placement}): {tuple(data.images.shape)} in {time.perf_counter() - t0:.0f} s")
+            first = runs[0]
+            tr0, _ = split_rows(first, data, dry_run)
+            warm, steps = (2, 3) if dry_run else (20, cfg.probe_steps)
             probe = measure_throughput(first, data.images, data.labels, torch.from_numpy(tr0).to(dev), dev, warmup=warm, steps=steps)
             break
         except torch.OutOfMemoryError:
             if placement == "host" or cfg.images_on == "device":
                 raise
             s.log("out of GPU memory with the images on the device; moving them to host memory and probing again")
-            del data
+            data = None
             if dev.type == "cuda":
                 torch.cuda.empty_cache()
             placement = "host"

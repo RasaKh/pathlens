@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import math
 import os
 import time
 from collections.abc import Callable, Mapping
@@ -24,7 +25,7 @@ from .evaluate import binary_metrics, multiclass_metrics
 from .identity import config_hash, file_sha256, run_id, seed_all
 from .model import ModelCard, build_model, param_groups
 from .sampler import DeviceSampler
-from .tensors import to_model_input
+from .tensors import normalise, to_model_input
 
 log = logging.getLogger(__name__)
 
@@ -173,6 +174,7 @@ def measure_throughput(cfg: RunCfg, images: Tensor, labels: Tensor, rows: Tensor
     use_bf16 = device.type == "cuda" and cfg.amp_dtype == "bf16"
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
+    labels = labels.to(device)
     model.train()
     done, t0, seen = 0, 0.0, 0
     while done < warmup + steps:
@@ -181,7 +183,7 @@ def measure_throughput(cfg: RunCfg, images: Tensor, labels: Tensor, rows: Tensor
                 if device.type == "cuda":
                     torch.cuda.synchronize(device)
                 t0, seen = time.perf_counter(), 0
-            x = ((augment(gather_batch(images, idx, device), cfg.aug, g) - 0.5) / 0.25).contiguous(memory_format=torch.channels_last)
+            x = normalise(augment(gather_batch(images, idx, device), cfg.aug, g)).contiguous(memory_format=torch.channels_last)
             _train_step(stepper, loss_fn, opt, x, labels[idx], use_bf16, device, first=(done == 0))
             opt.step()
             opt.zero_grad(set_to_none=True)
@@ -259,14 +261,20 @@ def train_run(cfg: RunCfg, inputs: RunInputs, device, out_dir: Path, stop_flag: 
         for epoch in range(start_epoch, oc.epochs):
             for idx in sampler.epoch():
                 x = augment(gather_batch(images, idx, device), cfg.aug, g)
-                x = ((x - 0.5) / 0.25).contiguous(memory_format=torch.channels_last)
+                x = normalise(x).contiguous(memory_format=torch.channels_last)
                 loss = _train_step(stepper, loss_fn, opt, x, labels[idx], use_bf16, device, first=(step == start_step))
+                lv = float(loss.detach())
+                if not math.isfinite(lv):
+                    unstable = True
+                    opt.zero_grad(set_to_none=True)
+                    logf.write(json.dumps({"step": step + 1, "epoch": epoch, "loss": str(lv), "unstable": True}) + "\n")
+                    logf.flush()
+                    raise RuntimeError(f"{rid}: non-finite loss ({lv}) at epoch {epoch}, step {step + 1}")
                 opt.step()
                 sched.step()
                 opt.zero_grad(set_to_none=True)
                 step += 1
                 seen_this_session += len(idx)
-                lv = float(loss.detach())
                 if step > SPIKE_WARMUP and ema > 0 and lv > SPIKE_FACTOR * ema:
                     unstable = True
                 ema = lv if step == 1 or ema == 0 else EMA_DECAY * ema + (1 - EMA_DECAY) * lv

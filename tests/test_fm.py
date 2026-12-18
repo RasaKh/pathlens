@@ -26,7 +26,7 @@ def world(n_per=400, d=12, seed=0):
         for s in range(4):
             y = rng.integers(0, 2, n_per)
             X = rng.normal(size=(n_per, d)) + 3.0 * np.eye(d)[h % d] + 1.2 * y[:, None] * np.eye(d)[5]
-            rows.append(pd.DataFrame(X).assign(label=y, hospital=h, slide_key=f"h{h}s{s}"))
+            rows.append(pd.DataFrame(X).assign(label=y, hospital=h, patient=h * 4 + s, slide_key=f"h{h}s{s}"))
     df = pd.concat(rows, ignore_index=True)
     return df, df[list(range(d))].to_numpy(np.float32)
 
@@ -47,9 +47,35 @@ def test_projection_removes_hospital_information():
     df, X = world()
     h = df["hospital"].to_numpy()
     P = fm.HospitalProjector().fit(X, h)
-    before = run_probe(X, h, df["slide_key"].to_numpy()).accuracy_mean
-    after = run_probe(P.transform(X), h, df["slide_key"].to_numpy()).accuracy_mean
+    before = run_probe(X, h, df["slide_key"].to_numpy(), n_folds=4).accuracy_mean
+    after = run_probe(P.transform(X), h, df["slide_key"].to_numpy(), n_folds=4).accuracy_mean
     assert before > 0.9 and after < before - 0.3
+
+
+def test_hospital_projector_binary_k2_keeps_separating_direction():
+    df, X = world()
+    sub = df["hospital"].isin([0, 1]).to_numpy()
+    X2, h2, s2 = X[sub], df["hospital"].to_numpy()[sub], df["slide_key"].to_numpy()[sub]
+    P = fm.HospitalProjector().fit(X2, h2)
+    assert P.basis.shape == (X2.shape[1], 1)
+    assert np.allclose(P.basis.T @ P.basis, np.eye(1), atol=1e-5)
+    before = run_probe(X2, h2, s2, n_folds=4).accuracy_mean
+    after = run_probe(P.transform(X2), h2, s2, n_folds=4).accuracy_mean
+    assert before > 0.9 and after < before - 0.3
+
+
+def test_threshold_for_sensitivity_bounds_and_edge_targets():
+    y = np.array([0, 0, 1, 1, 1])
+    scores = np.array([0.1, 0.2, 0.3, 0.6, 0.9])
+    for bad in (0.0, -0.1, 1.1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="target sensitivity"):
+            fm.threshold_for_sensitivity(y, scores, target=bad)
+    t_tiny = fm.threshold_for_sensitivity(y, scores, target=1e-12)
+    assert t_tiny == pytest.approx(0.9)
+    assert fm.sens_spec(y, scores, t_tiny)[0] >= 1e-12
+    t_one = fm.threshold_for_sensitivity(y, scores, target=1.0)
+    assert t_one == pytest.approx(0.3)
+    assert fm.sens_spec(y, scores, t_one)[0] == 1.0
 
 
 def test_threshold_gives_target_sensitivity_and_is_trainset_only():
@@ -100,6 +126,24 @@ def test_fit_one_levels_never_share_slides_and_score_each_row_once():
     same = np.flatnonzero(t["slide_key"] == "h0s0")
     with pytest.raises(AssertionError):
         an.check_split(t, same[:5], same[5:10], "slide")
+    s0 = np.flatnonzero(t["slide_key"] == "h0s0")
+    s1 = np.flatnonzero(t["slide_key"] == "h0s1")
+    t_pat = t.copy()
+    t_pat.loc[s1, "patient"] = t_pat.loc[s0[0], "patient"]
+    with pytest.raises(AssertionError, match="a patient is on both sides"):
+        an.check_split(t_pat, s0[:5], s1[:5], "patient")
+
+
+def test_cnn_scores_rejects_duplicate_rows(tmp_path):
+    t = pd.DataFrame({"row": [0, 1, 2, 3]})
+    for k in range(5):
+        d = tmp_path / f"p2-slide-f{k}-plain-s0"
+        d.mkdir()
+        (d / "DONE").write_text('{"model_hash": "h"}')
+        rows = [0, 1] if k == 0 else ([1, 2, 3] if k == 1 else [])
+        pd.DataFrame({"row": rows, "p_tumour": [0.5] * len(rows)}).to_parquet(d / "predictions.parquet")
+    with pytest.raises(AssertionError, match="duplicate rows"):
+        an.cnn_scores(tmp_path, "slide", "plain", t)
 
 
 def test_bootstrap_interval_covers_a_known_auroc():
@@ -111,13 +155,51 @@ def test_bootstrap_interval_covers_a_known_auroc():
 
 def test_validate_p3_results_rejects_leakage_signal_and_missing_keys():
     import copy
-    import json
 
     from pathlens.result_schemas import SchemaError, validate_p3_results
-    p = ROOT.parent / "pathlens" / "workdir" / "artifacts" / "results" / "p3_results.json"
-    if not p.exists():
-        pytest.skip("p3_results.json not built")
-    d = json.loads(p.read_text())
+
+    def est_ci(est: float = 0.8) -> dict:
+        return {"est": est, "ci": [est - 0.05, est + 0.05]}
+
+    d = {
+        "generated_at": "2026-01-01T00:00:00+00:00",
+        "git_commit": None,
+        "source_runs": [{"run_id": "p3-phikon", "model_hash": "deadbeef"}],
+        "features_sha256": "0" * 64,
+        "levels": [
+            {"level": lv, "phikon": est_ci(0.9), "cnn": est_ci(0.85), "phikon_minus_cnn": est_ci(0.05)}
+            for lv in ("patch", "slide", "patient", "hospital")
+        ],
+        "rq1_probe": {
+            "accuracy_mean": 0.9,
+            "balanced_accuracy_mean": 0.89,
+            "shuffled_control_accuracy_mean": 0.2,
+            "chance": 0.2,
+        },
+        "per_hospital": [
+            {
+                "hospital": h,
+                "phikon": est_ci(0.9),
+                "cnn": est_ci(0.8),
+                "phikon_rq3": est_ci(0.88),
+                "phikon_minus_cnn": est_ci(0.1),
+                "rq3_minus_phikon": est_ci(-0.02),
+                "aug_minus_plain_cnn": est_ci(0.05),
+                "rq4": {
+                    "threshold": 0.5,
+                    "sens": est_ci(0.9),
+                    "spec": est_ci(0.85),
+                    "ece": est_ci(0.04),
+                },
+            }
+            for h in range(5)
+        ],
+        "hospital_pooled": {
+            "phikon_rq3": est_ci(0.88),
+            "rq3_minus_phikon": est_ci(-0.02),
+            "aug_minus_plain_cnn": est_ci(0.05),
+        },
+    }
     validate_p3_results(d)
     bad = copy.deepcopy(d)
     bad["rq1_probe"]["shuffled_control_accuracy_mean"] = 0.6

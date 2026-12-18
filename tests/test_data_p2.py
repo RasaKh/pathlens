@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 from PIL import Image
 
 from pathlens.data_p2 import P2Store, patch_relpath
@@ -295,6 +296,50 @@ def test_p2store_to_device_cpu_copies_everything(prepared):
     t = st.to_device("cpu", chunk_bytes=96 * 96 * 3 * 7)                            # 7 rows per chunk: several chunks
     assert tuple(t.shape) == (N, 96, 96, 3)
     assert np.array_equal(t.numpy(), np.load(prepared["out"] / "patches_u8.npy"))
+
+
+def test_p2store_to_device_cuda_synchronizes_each_chunk(prepared, monkeypatch):
+    st = P2Store(prepared["base"] / "data")
+    events: list[tuple] = []
+    real_empty = torch.empty
+
+    class FakeCudaSlice:
+        def __init__(self, buf: np.ndarray, sl: slice):
+            self.buf, self.sl = buf, sl
+
+        def copy_(self, src: torch.Tensor, non_blocking: bool = False):
+            events.append(("copy", self.sl.start, self.sl.stop, non_blocking))
+            self.buf[self.sl] = src.numpy()
+
+    class FakeCudaTensor:
+        def __init__(self, shape: tuple[int, ...]):
+            self.buf = np.empty(shape, dtype=np.uint8)
+
+        def __getitem__(self, sl: slice) -> FakeCudaSlice:
+            return FakeCudaSlice(self.buf, sl)
+
+    def fake_empty(shape, *, dtype=None, device=None, pin_memory=False):
+        if device is not None and torch.device(device).type == "cuda":
+            return FakeCudaTensor(shape)
+        if pin_memory:
+            events.append(("pin_alloc", tuple(shape)))
+            return real_empty(shape, dtype=dtype)
+        return real_empty(shape, dtype=dtype, device=device, pin_memory=pin_memory)
+
+    monkeypatch.setattr(torch, "empty", fake_empty)
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda dev=None: events.append(("sync", torch.device(dev))))
+
+    out = st.to_device("cuda:0", chunk_bytes=96 * 96 * 3 * 50)
+    assert np.array_equal(out.buf, np.load(prepared["out"] / "patches_u8.npy"))
+    assert events == [
+        ("pin_alloc", (50, 96, 96, 3)),
+        ("copy", 0, 50, True),
+        ("sync", torch.device("cuda:0")),
+        ("copy", 50, 100, True),
+        ("sync", torch.device("cuda:0")),
+        ("copy", 100, 150, True),
+        ("sync", torch.device("cuda:0")),
+    ]
 
 
 # ------------------------------------------------------------------ inspect_metadata

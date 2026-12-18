@@ -75,6 +75,6 @@ class P2Store:
             b = min(a + step, n)
             buf[: b - a].numpy()[:] = self.patches[a:b]
             out[a:b].copy_(buf[: b - a], non_blocking=pin)
-        if pin:
-            torch.cuda.synchronize(device)
+            if pin:
+                torch.cuda.synchronize(device)
         return out

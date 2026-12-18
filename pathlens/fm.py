@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -36,7 +36,7 @@ def choose_C(X, y, groups, seed: int = 0, n_inner: int = 3, grid=C_GRID, max_row
     scores = {}
     for C in grid:
         aucs = []
-        for tr, te in GroupKFold(n_splits=n_inner, shuffle=True, random_state=seed).split(X, y, groups):
+        for tr, te in StratifiedGroupKFold(n_splits=n_inner, shuffle=True, random_state=seed).split(X, y, groups):
             aucs.append(roc_auc_score(y[te], fit_score(X[tr], y[tr], X[te], C)))
         scores[C] = float(np.mean(aucs))
     return max(scores, key=scores.get), scores
@@ -46,7 +46,7 @@ def oof_scores(X, y, groups, C: float, n_folds: int = 5, seed: int = 0) -> np.nd
     """Out-of-fold P(tumour) for every row, from slide-grouped folds (no slide in both sides of any fold)."""
     X, y, groups = np.asarray(X), np.asarray(y), np.asarray(groups)
     out = np.full(len(X), np.nan)
-    for tr, te in GroupKFold(n_splits=n_folds, shuffle=True, random_state=seed).split(X, y, groups):
+    for tr, te in StratifiedGroupKFold(n_splits=n_folds, shuffle=True, random_state=seed).split(X, y, groups):
         out[te] = fit_score(X[tr], y[tr], X[te], C)
     if np.isnan(out).any():
         raise AssertionError("a row was not scored out-of-fold")
@@ -69,10 +69,12 @@ class HospitalProjector:
         if k < 2:
             raise ValueError("need at least two hospitals")
         self.scaler = StandardScaler().fit(X)
-        clf = LogisticRegression(C=self.C, max_iter=1000).fit(self.scaler.transform(X), hospital)
-        coef = clf.coef_ - clf.coef_.mean(axis=0, keepdims=True)           # centred over classes: rank <= k - 1
+        clf = LogisticRegression(C=self.C, max_iter=1000, random_state=self.seed).fit(self.scaler.transform(X), hospital)
+        coef = clf.coef_
+        if coef.shape[0] > 1:
+            coef = coef - coef.mean(axis=0, keepdims=True)           # centred over classes: rank <= k - 1
         _, s, vt = np.linalg.svd(coef, full_matrices=False)
-        r = int((s > s[0] * 1e-6).sum())
+        r = int((s > s[0] * 1e-6).sum()) if len(s) > 0 and s[0] > 0 else 0
         self.basis = vt[:r].T.astype(np.float32)
         return self
 
@@ -84,11 +86,13 @@ class HospitalProjector:
 
 def threshold_for_sensitivity(y, scores, target: float = TARGET_SENSITIVITY) -> float:
     """The highest threshold t (predict tumour when score >= t) with sensitivity >= target on these labelled scores."""
+    if not np.isfinite(target) or not (0.0 < target <= 1.0):
+        raise ValueError(f"target sensitivity must be in (0, 1], got {target}")
     y, scores = np.asarray(y), np.asarray(scores, dtype=np.float64)
     pos = np.sort(scores[y == 1])
     if len(pos) == 0:
         raise ValueError("no positives")
-    k = int(np.floor((1.0 - target) * len(pos) + 1e-9))               # positives allowed below the threshold
+    k = min(max(int(np.floor((1.0 - target) * len(pos) + 1e-9)), 0), len(pos) - 1)
     return float(pos[k])
 
 

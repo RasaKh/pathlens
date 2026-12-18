@@ -332,6 +332,24 @@ def test_images_on_device_is_not_second_guessed(env, monkeypatch):
         run_all.run_session(p, dry_run=True)
 
 
+def test_oom_while_loading_images_onto_device_falls_back_to_host(env, monkeypatch):
+    real = run_all.load_phase2
+    calls = []
+
+    def oom_on_device(p2_dir, dev, images_on="device"):
+        calls.append(images_on)
+        if images_on == "device":
+            raise torch.OutOfMemoryError("CUDA out of memory while loading images (simulated)")
+        return real(p2_dir, dev, images_on)
+
+    monkeypatch.setattr(run_all, "load_phase2", oom_on_device)
+    assert run_all.run_session(cfg_file(env), dry_run=True) == run_all.EXIT_OK
+    assert calls == ["device", "host"]
+    log = (env / "runs_dry" / "session.log").read_text()
+    assert "moving them to host memory and probing again" in log
+    assert json.loads((env / "runs_dry" / "session_manifest.json").read_text())["probe"]["images_on"] == "host"
+
+
 def test_gather_batch_and_predict_work_with_images_in_either_place():
     from pathlens.train import gather_batch
     imgs = torch.randint(0, 255, (10, 4, 4, 3), dtype=torch.uint8)

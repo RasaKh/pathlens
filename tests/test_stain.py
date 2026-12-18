@@ -143,6 +143,18 @@ def test_match_stats_moves_tissue_statistics_to_target(he_image):
     assert float(out.min()) >= 0 and float(out.max()) <= 1
 
 
+def test_match_stats_preserves_off_white_background_exactly(he_image):
+    x = he_image.clone()
+    x[0, 0, :16, :] = 0.95
+    x[0, 1, :16, :] = 0.98
+    x[0, 2, :16, :] = 0.95
+    assert not tissue_mask(rgb_to_hed(x))[:, :16].any()
+    target = StainStats(mean=(0.12, 0.09, 0.005), std=(0.02, 0.015, 0.003))
+    out, info = match_stats(x, target)
+    assert not info.skipped
+    assert torch.equal(out[:, :, :16], x[:, :, :16])
+
+
 @pytest.mark.parametrize("make,reason", [
     (lambda: torch.ones(1, 3, 32, 32), "tissue covers"),
     (lambda: hed_to_rgb(torch.full((1, 3, 32, 32), 0.1)), "standard deviation"),

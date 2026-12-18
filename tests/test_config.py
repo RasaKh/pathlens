@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -17,7 +18,8 @@ from pathlens.config import (
 )
 from pathlens.identity import canonical_json, config_hash, run_id
 
-YAML = "configs/phase2_gpu.yaml"
+ROOT = Path(__file__).resolve().parent.parent
+YAML = ROOT / "configs" / "phase2_gpu.yaml"
 
 
 def test_json_round_trip_preserves_config_and_hash():
@@ -38,7 +40,7 @@ def test_hash_stable_across_processes():
     code = ("from pathlens.config import p1_run_cfg; from pathlens.identity import config_hash;"
             "print(config_hash(p1_run_cfg('clean')))")
     outs = {subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
-                           env={**os.environ, "PYTHONHASHSEED": str(seed)}).stdout.strip()
+                           cwd=ROOT, env={**os.environ, "PYTHONHASHSEED": str(seed)}).stdout.strip()
             for seed in (0, 1, 12345)}
     assert outs == {config_hash(p1_run_cfg("clean"))}
 

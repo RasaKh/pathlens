@@ -13,7 +13,7 @@ import numpy as np
 import torch
 
 from pathlens.model import load_for_inference
-from pathlens.paths import data_dir, home
+from pathlens.paths import data_dir, home, runs_dir
 from pathlens.run_all import pooled_features
 from pathlens.subset import Subset
 
@@ -30,7 +30,7 @@ def compare(a: np.ndarray, b: np.ndarray) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=1500)
-    ap.add_argument("--runs-dir", type=Path, default=home() / "backup_phase2" / "runs")
+    ap.add_argument("--runs-dir", type=Path, default=runs_dir())
     args = ap.parse_args()
     p2, an = data_dir() / "p2", home() / "analysis_inputs"
     sub = Subset(p2)

@@ -27,7 +27,7 @@ import pandas as pd
 from joblib import Parallel, delayed
 
 from pathlens import fm
-from pathlens.paths import artifacts_dir, data_dir, home
+from pathlens.paths import artifacts_dir, data_dir, home, runs_dir
 
 LEVELS = ("patch", "slide", "patient", "hospital")
 SEED = 0
@@ -44,11 +44,11 @@ def sha256_file(path: Path) -> str:
 
 
 def load_table(p2: Path) -> pd.DataFrame:
-    """One row per subset patch, in subset_rows order: row, label, hospital, slide_key, fold_<level>."""
+    """One row per subset patch, in subset_rows order: row, label, hospital, patient, slide_key, fold_<level>."""
     rows = np.load(p2 / "subset_rows.npy")
     meta = pd.read_parquet(p2 / "meta.parquet").set_index("row")
     spl = pd.read_parquet(p2 / "splits.parquet").set_index("row")
-    t = meta.loc[rows, ["label", "hospital", "slide_key"]].join(spl.loc[rows]).reset_index()
+    t = meta.loc[rows, ["label", "hospital", "patient", "slide_key"]].join(spl.loc[rows]).reset_index()
     t.insert(0, "idx", np.arange(len(t)))
     if len(t) != len(rows) or not (t["row"].to_numpy() == rows).all():
         raise AssertionError("table is not in subset_rows order")
@@ -59,6 +59,8 @@ def check_split(t: pd.DataFrame, tr: np.ndarray, te: np.ndarray, level: str) -> 
     """Leakage guard: train and test never share a slide (and, at the patient and hospital levels, a patient or hospital)."""
     if level != "patch" and set(t["slide_key"].to_numpy()[tr]) & set(t["slide_key"].to_numpy()[te]):
         raise AssertionError(f"{level}: a slide is on both sides of the split")
+    if level in ("patient", "hospital") and set(t["patient"].to_numpy()[tr]) & set(t["patient"].to_numpy()[te]):
+        raise AssertionError(f"{level}: a patient is on both sides of the split")
     if level == "hospital" and set(t["hospital"].to_numpy()[tr]) & set(t["hospital"].to_numpy()[te]):
         raise AssertionError("hospital: a hospital is on both sides of the split")
     if len(np.intersect1d(tr, te)):
@@ -148,7 +150,10 @@ def cnn_scores(runs: Path, level: str, variant: str, t: pd.DataFrame) -> tuple[p
         rid = f"p2-{level}-f{k}-{variant}-s0"
         parts.append(pd.read_parquet(runs / rid / "predictions.parquet", columns=["row", "p_tumour"]))
         src.append({"run_id": rid, "model_hash": json.loads((runs / rid / "DONE").read_text())["model_hash"]})
-    p = pd.concat(parts).drop_duplicates("row").set_index("row")["p_tumour"]
+    cat = pd.concat(parts, ignore_index=True)
+    if cat["row"].duplicated().any():
+        raise AssertionError(f"{level}/{variant}: duplicate rows in CNN predictions")
+    p = cat.set_index("row")["p_tumour"]
     s = p.reindex(t["row"].to_numpy())
     if s.isna().any():
         raise AssertionError(f"{level}/{variant}: CNN predictions are missing for {int(s.isna().sum())} subset rows")
@@ -184,7 +189,7 @@ def cmd_stats(a) -> None:
     if fit["features_sha256"] != feat_sha:
         raise AssertionError("p3_fit.json was made from a different feature file")
     manifest = json.loads((a.features.parent / "p3_manifest.json").read_text())
-    runs = home() / "backup_phase2" / "runs"
+    runs = getattr(a, "runs_dir", None) or runs_dir()
     sources = [{"run_id": "p3-phikon", "model_hash": manifest.get("revision") or "unknown"}]
 
     frames, tasks = {}, []
@@ -206,10 +211,12 @@ def cmd_stats(a) -> None:
               ("delta", "hospital/rq3-minus-phikon", (h, h, "phikon", "phikon_rq3")),
               ("delta", "hospital/aug-minus-plain-cnn", (h, h, "cnn", "cnn_aug"))]
     thr = {f["fold"]: f["threshold"] for f in fit["fits"] if f["level"] == "hospital"}
+    if not (t["fold_hospital"] == t["hospital"]).all():
+        raise AssertionError("hospital fold k is not hospital k")
     for k in range(5):
         d = h[h["hospital"] == k]
-        if d["hospital"].nunique() != 1:
-            raise AssertionError("hospital fold k is not hospital k")
+        if len(d) == 0:
+            raise AssertionError(f"hospital {k} has no rows")
         tasks += [("auroc", f"hospital{k}/phikon", (d, "phikon")), ("auroc", f"hospital{k}/cnn", (d, "cnn")),
                   ("auroc", f"hospital{k}/phikon_rq3", (d, "phikon_rq3")),
                   ("delta", f"hospital{k}/phikon-minus-cnn", (d, d, "cnn", "phikon")),
@@ -261,6 +268,7 @@ def cmd_stats(a) -> None:
            "rq4_cnn": None}
     validate_p3_results(res)
     out = artifacts_dir() / "results" / "p3_results.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(res, indent=2, default=float))
     print("wrote", out)
 
@@ -278,6 +286,7 @@ def main() -> None:
     ap.add_argument("cmd", choices=["fit", "stats"])
     ap.add_argument("--features", type=Path, default=home() / "p3" / "p3_phikon.npy")
     ap.add_argument("--out-dir", type=Path, default=home() / "p3")
+    ap.add_argument("--runs-dir", type=Path, default=None, help="Phase 2 runs directory (default: <home>/runs)")
     ap.add_argument("--jobs", type=int, default=2)
     a = ap.parse_args()
     from pathlens.identity import seed_all

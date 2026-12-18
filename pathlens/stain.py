@@ -155,4 +155,4 @@ def match_stats(x: Tensor, target: StainStats) -> tuple[Tensor, MatchInfo]:
     for c in (0, 1):
         ch = (s[:, c] - mu[c]) / sd[c] * t_sd[c] + t_mu[c]
         out[:, c] = torch.where(mask, ch.clamp_min(0), s[:, c])
-    return hed_to_rgb(out), MatchInfo(False, None, frac)
+    return torch.where(mask[:, None], hed_to_rgb(out), x), MatchInfo(False, None, frac)

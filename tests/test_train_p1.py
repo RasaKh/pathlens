@@ -108,6 +108,19 @@ def test_twins_with_one_seed_see_the_same_sample_order(tmp_path):
     assert a.model_hash == b.model_hash != c.model_hash
 
 
+@pytest.mark.parametrize("bad_loss", [float("nan"), float("inf")])
+def test_non_finite_loss_marks_unstable_and_aborts_without_done(tmp_path, monkeypatch, bad_loss):
+    from pathlens import train
+
+    out = tmp_path / str(bad_loss)
+    monkeypatch.setattr(train, "_train_step", lambda *a, **k: torch.tensor(bad_loss))
+    with pytest.raises(RuntimeError, match="non-finite loss"):
+        train_run(_cfg(), _inputs(), "cpu", out, lambda: False)
+    assert not (out / "DONE").exists()
+    records = [json.loads(line) for line in (out / "train_log.jsonl").read_text().splitlines() if line.strip()]
+    assert len(records) == 1 and records[0]["unstable"] is True and records[0]["loss"] == str(bad_loss)
+
+
 # ------------------------------------------------------------------ metrics
 
 def test_binary_and_multiclass_metrics():

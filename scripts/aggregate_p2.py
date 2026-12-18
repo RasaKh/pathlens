@@ -22,7 +22,7 @@ import pandas as pd
 from sklearn.metrics import roc_auc_score
 
 from pathlens.evaluate import binary_metrics, bootstrap_ci, paired_cluster_delta
-from pathlens.paths import artifacts_dir, home
+from pathlens.paths import artifacts_dir, runs_dir
 
 LEVELS = ("patch", "slide", "patient", "hospital")
 N_FOLDS = 5
@@ -136,7 +136,7 @@ def stamp(d: dict, sources: list[dict]) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--runs-dir", type=Path, default=home() / "backup_phase2" / "runs")
+    ap.add_argument("--runs-dir", type=Path, default=runs_dir())
     ap.add_argument("--out", type=Path, default=artifacts_dir() / "results")
     ap.add_argument("--splits-meta", type=Path, default=None)
     ap.add_argument("--seed", type=int, default=0, help="bootstrap seed")

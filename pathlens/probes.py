@@ -12,7 +12,7 @@ import numpy as np
 import torch
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import balanced_accuracy_score, confusion_matrix
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -60,13 +60,13 @@ class ProbeResult:
 
 
 def run_probe(X: np.ndarray, hospital: np.ndarray, slide_key: np.ndarray, seed: int = 0, n_folds: int = 5) -> ProbeResult:
-    """StandardScaler + LogisticRegression(max_iter=2000, C=1.0), GroupKFold by slide: every test fold holds whole slides the
+    """StandardScaler + LogisticRegression(max_iter=2000, C=1.0), StratifiedGroupKFold by slide: every test fold holds whole slides the
     probe never saw, so it must recognise a hospital from slides it has not trained on. Chance is 1 / number of hospitals."""
     X, hospital = np.asarray(X, dtype=np.float32), np.asarray(hospital)
     classes = np.unique(hospital)
     accs, baccs = [], []
     cm = np.zeros((len(classes), len(classes)), dtype=np.int64)
-    for tr, te in GroupKFold(n_splits=n_folds, shuffle=True, random_state=seed).split(X, hospital, np.asarray(slide_key)):
+    for tr, te in StratifiedGroupKFold(n_splits=n_folds, shuffle=True, random_state=seed).split(X, hospital, np.asarray(slide_key)):
         if len(np.unique(hospital[tr])) != len(classes):
             raise ValueError("a training fold is missing a hospital")
         clf = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000, C=1.0))

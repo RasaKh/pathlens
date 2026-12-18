@@ -53,6 +53,8 @@ def test_grad_cam_shapes_range_and_result_fields(request, fixture, res):
     assert r.cam.shape == (3, res, res) and r.cam.dtype == torch.float32
     assert 0 <= float(r.cam.min()) and float(r.cam.max()) <= 1 + 1e-6
     assert r.logits.shape == r.probs.shape == (3, k) and torch.allclose(r.probs.sum(1), torch.ones(3))
+    assert r.pooled.shape == (3, net.cfg.widths[-1]) and not r.pooled.requires_grad
+    assert torch.allclose(r.pooled, net.forward_features(x)[1], atol=1e-6)
     assert torch.equal(r.target, r.logits.argmax(1)) and r.degenerate.dtype == torch.bool
     assert torch.allclose(r.cam.flatten(1).amax(1)[~r.degenerate], torch.ones(int((~r.degenerate).sum())))
     r1 = grad_cam(net, x, target=0)

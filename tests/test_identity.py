@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import torch
 
@@ -22,7 +23,7 @@ def test_config_hash_is_sha256_prefix_of_canonical_asdict():
 
 def test_run_id_matches_doc_example():
     from pathlens.config import expand_queue
-    ids = {run_id(r) for r in expand_queue("configs/phase2_gpu.yaml")}
+    ids = {run_id(r) for r in expand_queue(Path(__file__).resolve().parent.parent / "configs" / "phase2_gpu.yaml")}
     assert "p2-hospital-f2-aug-s0" in ids
     assert run_id(p1_run_cfg("poisoned")) == "p1-none-f-1-poisoned-s0"
 
